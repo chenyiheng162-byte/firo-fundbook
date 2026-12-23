@@ -4,6 +4,7 @@
     python3 fundbook.py collect   # read public sources, write data/ledger.json
     python3 fundbook.py build     # turn data/ledger.json into site/
     python3 fundbook.py check     # re-verify the arithmetic of data/ledger.json
+    python3 fundbook.py audit     # compare every payout with the chain again (about 10 minutes)
 
 Python 3.9+, standard library only. Reads public pages; holds no keys.
 """
@@ -32,6 +33,8 @@ FUND = "aFA2TbqG9cnhhzX5Yny2pBJRK5EaEqLCH7"
 FUND_START_BLOCK = 486221
 FUND_PER_BLOCK = Decimal("0.625")  # 10% of the 6.25 FIRO subsidy
 SUBSIDY_ENDS = 958655 + 840000     # tail emission begins here
+
+READER = 2  # raise this when a parser changes, so finished proposals are read again
 
 # Threads the FCS site does not link to.
 TOPICS = {"spark-names-identity-directory-panagot": "4367"}
@@ -110,32 +113,73 @@ def parse_proposal_page(page):
     return events, txs
 
 
-def parse_votes(posts):
-    """Last committee tally posted in a proposal thread, or None.
+# Headings the committee secretaries have used for each list of names since 2022.
+VOTE_HEADINGS = (
+    ("waiting", r"(?:Not yet voted|Not voted yet|(?:Have not|Haven[\u2019']t|Has not|Hasn[\u2019']t) voted)"),
+    ("abstained", r"Abstained"),
+    ("no", r"(?:No/Nay|Voted (?:No|Nay)|Nay)"),
+    ("yes", r"(?:Yes/Yay|Yes/Aye|Voted (?:Yes|Aye)|Aye|Approved by)"),
+)
+# Members whose names appear in tallies without an @.
+BARE_NAMES = {"sproxet", "nrsimha", "fiendish", "rehrar", "ryanapefiro", "ohgodagirl", "rasikhmorani"}
+NUMBERS = {w: i for i, w in enumerate("zero one two three four five six seven".split())}
 
-    The committee secretary posts "Yes/Yay ... No/Nay ... Not yet voted ...".
-    """
+
+def parse_tally(text):
+    """Read one post. Returns {yes, no, waiting, abstained, result} or None."""
+    # A heading counts only when names follow it, or when it is one of the "X/Y" headings.
+    marks = []
+    for kind, pattern in VOTE_HEADINGS:
+        for m in re.finditer(rf"(?<![\w/]){pattern}\b\s*(\([^)]*\))?\s*:?\s*(?=(@|\w+)|$)", text, re.I):
+            follows = (m.group(2) or "").lower()
+            bare = re.match(r"[\w.-]+", text[m.end():])
+            if follows == "@" or (bare and bare.group(0).lower() in BARE_NAMES) or "/" in m.group(0):
+                if not any(s < m.end() and m.start() < e for s, e, _ in marks):
+                    marks.append((m.start(), m.end(), kind))
+    marks.sort()
+    lists = {"yes": set(), "no": set(), "waiting": set(), "abstained": set()}
+    for i, (_, end, kind) in enumerate(marks):
+        if kind == "yes":  # every tally starts with the yes list, so a second one replaces the first
+            lists = {k: set() for k in lists}
+        stop = marks[i + 1][0] if i + 1 < len(marks) else len(text)
+        for word in re.split(r"[\s,]+", re.sub(r"\([^)]*\)", " ", text[end:stop])):
+            name = word.strip(".:;").lower()
+            if name.startswith("@") and len(name) > 1:
+                lists[kind].add(name[1:])
+            elif name in BARE_NAMES:
+                lists[kind].add(name)
+            elif name:
+                break  # the list of names is over
+    # Chat logs are pasted into the same threads, so only the secretary's own sentence decides.
+    said = re.sub(r"\[\d+/\d+/\d+ [^\]]*\].*?(?=Update on |$)", " ", text)
+    result = None
+    if re.search(r"\b(?:has|have)(?: been)? denied\b|majority has voted Nay|majority[^.]{0,30} voted Nay", said, re.I):
+        result = "denied"
+    elif re.search(r"\b(?:proposal|it|campaigns extension|therefore) (?:has|have|is)(?: been)? (?:passed|approved)\b"
+                   r"|has effectively secured passage", said, re.I):
+        result = "passed"
+    votes = {k: sorted(v) for k, v in lists.items()}
+    # When the post also gives a number, the names must agree with it; otherwise keep only the result.
+    counts = [NUMBERS.get(n.lower(), n) for n in re.findall(
+        r"\b(\d|one|two|three|four|five|six|seven) (?:out )?of (?:the )?\d (?:CFC )?members (?:have |has )?"
+        r"(?:voted (?:aye|yes|in favor)|approved)", said, re.I)]
+    if counts and votes["yes"] and int(counts[-1]) != len(votes["yes"]):
+        votes = {k: [] for k in votes}
+    if not result and sum(map(len, votes.values())) < 5:
+        return None  # a chat log, not a tally of the seven members
+    return dict(votes, result=result)
+
+
+def parse_votes(posts):
+    """Last committee tally posted in a proposal thread, or None."""
     found = None
     for p in posts:
+        if p["post_number"] == 1:
+            continue
         text = plain(re.sub(r"<aside.*?</aside>", " ", p.get("cooked", ""), flags=re.S))
-        m = re.search(r"Yes/Yay(.*?)No/Nay(.*?)(?:Not yet voted(.*))?$", text)
-        if not m:
-            continue
-
-        def names(s):
-            s = re.split(r"(?i)thank you|discussion log", s or "")[0]
-            return sorted({n.lower() for n in re.findall(r"@([A-Za-z0-9_.-]+)", s)})
-
-        before = text[:m.start()]
-        result = None
-        for word, value in (("denied", "denied"), ("passed", "passed"), ("approved", "passed")):
-            if re.search(rf"\bha(?:s|ve)(?: been)? {word}\b|\bit has {word}\b", before, re.I):
-                result = value
-        yes, no, wait = names(m.group(1)), names(m.group(2)), names(m.group(3))
-        if not (yes or no):
-            continue
-        found = {"yes": yes, "no": no, "waiting": wait, "result": result,
-                 "date": p["created_at"][:10], "post": p["post_number"]}
+        tally = parse_tally(text)
+        if tally:
+            found = dict(tally, date=p["created_at"][:10], post=p["post_number"])
     return found
 
 
@@ -201,7 +245,7 @@ def collect(out, log=print):
     old = json.loads(out.read_text()) if out.exists() else {}
     known_tx = old.get("transactions", {})
     settled = {p["slug"]: p for p in old.get("proposals", [])
-               if p["status"] == "Completed" and p.get("settled")}
+               if p["status"] == "Completed" and p.get("settled") and old.get("reader") == READER}
 
     listing = fetch.json(FCS + "/api/1/proposals")["data"]
     kept = [p for p in listing if not looks_like_test(p)]
@@ -260,6 +304,7 @@ def collect(out, log=print):
     history[now.date().isoformat()] = {
         "date": now.date().isoformat(), "height": tip, "balance": str(Decimal(str(addr["balance"])))}
     ledger = {
+        "reader": READER,
         "generated": now.strftime("%Y-%m-%d %H:%M UTC"),
         "fund": {"address": FUND, "balance": str(Decimal(str(addr["balance"]))), "tip": tip,
                  "start_block": FUND_START_BLOCK, "per_block": str(FUND_PER_BLOCK)},
@@ -272,6 +317,50 @@ def collect(out, log=print):
     tmp.replace(out)
     log(f"wrote {out} after {fetch.count} requests")
     return ledger
+
+
+# ---------------------------------------------------------------- corrections and audit
+
+def corrected(ledger, corrections):
+    """Apply data/corrections.json: {slug: {"note": why, <field>: value, ...}}.
+
+    collect never touches that file, so a correction survives the daily update.
+    """
+    known = {p["slug"] for p in ledger["proposals"]}
+    for slug, fix in corrections.items():
+        if slug not in known:
+            raise ValueError(f"correction for an unknown proposal: {slug}")
+        if not fix.get("note"):
+            raise ValueError(f"correction without a note: {slug}")
+    ledger = dict(ledger, corrections=corrections)
+    ledger["proposals"] = [dict(p, **{k: v for k, v in corrections.get(p["slug"], {}).items() if k != "note"})
+                           for p in ledger["proposals"]]
+    return ledger
+
+
+def payout_matches(amount, txs):
+    """True when one output, or everything one address received across txs, equals amount."""
+    totals = defaultdict(Decimal)
+    outputs = []
+    for tx in txs:
+        for v in tx["vout"]:
+            value = Decimal(str(v["value"]))
+            outputs.append(value)
+            for a in v.get("scriptPubKey", {}).get("addresses") or []:
+                totals[a] += value
+    return any(abs(v - amount) < Decimal("0.01") for v in outputs + list(totals.values()))
+
+
+def audit(ledger, log=print):
+    fetch = Fetcher(0.4)
+    paid = [r for r in rows(ledger) if r["dir"] == "out"]
+    bad = 0
+    for r in paid:
+        if not (r["txids"] and payout_matches(r["amount"], [fetch.json(f"{API}/tx/{x}") for x in r["txids"]])):
+            bad += 1
+            log(f"{r['date']} {r['amount']} FIRO, {r['slug']}: {'does not match' if r['txids'] else 'no transaction id'}")
+    log(f"{len(paid) - bad} of {len(paid)} payouts match the chain to within 0.01 FIRO")
+    return bad
 
 
 # ---------------------------------------------------------------- figures
@@ -325,6 +414,31 @@ def summary(ledger):
             "income": block_income(ledger["fund"]["tip"])}
 
 
+def commitments(ledger):
+    """Approved proposals that still wait for money or still hold some, newest first.
+
+    "to_raise" is only filled for a proposal the committee passed. Open donation
+    drives also have the status "Funding Required", but nobody owes them the rest.
+    """
+    moved = defaultdict(lambda: defaultdict(Decimal))
+    for r in rows(ledger):
+        moved[r["slug"]][r["dir"]] += r["amount"]
+    out = []
+    for p in ledger["proposals"]:
+        if p["status"] == "idea":
+            continue
+        m = moved[p["slug"]]
+        held = m["in"] - m["out"] - m["to_fund"]
+        passed = bool(p["votes"]) and p["votes"]["result"] == "passed"
+        to_raise = max(Decimal(p["target"]) - m["in"], Decimal(0)) \
+            if p["status"] == "Funding Required" and passed else Decimal(0)
+        if held >= 1 or to_raise >= 1:
+            out.append({"slug": p["slug"], "title": p["title"], "author": p["author"], "status": p["status"],
+                        "created": p["created"], "received": m["in"], "paid": m["out"],
+                        "held": max(held, Decimal(0)), "to_raise": to_raise})
+    return sorted(out, key=lambda c: c["created"], reverse=True)
+
+
 def check(ledger):
     """Return a list of problems; an empty list means the ledger is consistent."""
     bad = []
@@ -350,7 +464,7 @@ def check(ledger):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("command", choices=["collect", "build", "check"])
+    ap.add_argument("command", choices=["collect", "build", "check", "audit"])
     ap.add_argument("--data", type=Path, default=ROOT / "data" / "ledger.json")
     ap.add_argument("--site", type=Path, default=ROOT / "site")
     a = ap.parse_args(argv)
@@ -358,6 +472,10 @@ def main(argv=None):
         collect(a.data)
         return 0
     ledger = json.loads(a.data.read_text())
+    fixes = a.data.with_name("corrections.json")
+    ledger = corrected(ledger, json.loads(fixes.read_text()) if fixes.exists() else {})
+    if a.command == "audit":
+        return 1 if audit(ledger) else 0
     if a.command == "build":
         from render import build
         build(ledger, a.site)

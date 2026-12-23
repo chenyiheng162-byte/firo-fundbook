@@ -55,6 +55,22 @@ class Parsing(unittest.TestCase):
         v = fb.parse_votes(thread("passed"))
         self.assertEqual((v["result"], len(v["yes"]), v["no"], v["waiting"]), ("passed", 6, ["nrsimha"], []))
 
+    def test_older_tally_formats(self):
+        def read(text):
+            v = fb.parse_votes([{"cooked": text, "created_at": "2026-01-01", "post_number": 2}])
+            return v and (v["result"], len(v["yes"]), len(v["no"]), len(v["waiting"]), len(v["abstained"]))
+        self.assertEqual(read("Given that a majority has voted Aye for this proposal, It has <b>Passed</b>. Thank You "
+                              "Aye @a @b @c @d Nay @e Have not voted @f @g funding.firo.org FCS"), ("passed", 4, 1, 2, 0))
+        self.assertEqual(read("This proposal is Passed. Voted Aye: @a @b @c @d @e Abstained (COI) @f sproxet"),
+                         ("passed", 5, 0, 0, 2))
+        # two tallies in one post: the later one counts
+        self.assertEqual(read("Aye @a @b @c Have not voted @d @e @f @g Update on X It has Passed. "
+                              "Aye @a @b @c @d @e Have not voted @f Sproxet"), ("passed", 5, 0, 2, 0))
+        # the post says six but names three
+        self.assertEqual(read("Voted YES: Rasikh sproxet nrsimha 6 out of 7 CFC members have voted in favor of this "
+                              "proposal. Therefore, this proposal has passed."), ("passed", 0, 0, 0, 0))
+        self.assertIsNone(read("[2/15/2025 3:38 AM] devwarrior: Aye [2/15/2025 3:46 AM] Nrsimha: Aye, it should pass"))
+
     def test_no_vote(self):
         self.assertIsNone(fb.parse_votes([{"cooked": "<p>I like it</p>", "created_at": "2026-01-01", "post_number": 1}]))
 
@@ -104,6 +120,18 @@ class Figures(unittest.TestCase):
         self.assertEqual((s["paid"], s["payments"], s["by_source"]), (Decimal(333), 1, {"fund": Decimal(333)}))
         self.assertEqual(dict(s["by_year"]), {"2026": Decimal(333)})
 
+    def test_commitments(self):
+        votes = {"yes": ["a"], "no": [], "waiting": [], "result": "passed", "date": "2026-09-10", "post": 3}
+        self.assertEqual(fb.commitments(sample()), [])  # 333 in, 333 out
+        led = sample(status="WIP")
+        led["proposals"][0]["txs"] = [t for t in led["proposals"][0]["txs"] if t["dir"] == "in"]
+        self.assertEqual([(c["held"], c["to_raise"]) for c in fb.commitments(led)], [(333, 0)])
+        led = sample(status="Funding Required", target="500", votes=votes)
+        self.assertEqual([(c["held"], c["to_raise"]) for c in fb.commitments(led)], [(0, 167)])
+        # an open donation drive without a vote is owed nothing, an idea is not a promise
+        self.assertEqual(fb.commitments(sample(status="Funding Required", target="500")), [])
+        self.assertEqual(fb.commitments(sample(status="idea", target="500", votes=votes)), [])
+
     def test_check(self):
         self.assertEqual(fb.check(sample()), [])
         led = sample()
@@ -123,6 +151,25 @@ class Figures(unittest.TestCase):
         self.assertTrue(fb.looks_like_test(p("zz audit placeholder 1", 50)))
         self.assertFalse(fb.looks_like_test(p("sparkwatch", 600)))
         self.assertFalse(fb.looks_like_test(p("ZZ NoImg3", 3200, "Completed")))
+
+
+class Audit(unittest.TestCase):
+    def test_payout_matches(self):
+        def tx(*outs):
+            return {"vout": [{"value": v, "scriptPubKey": {"addresses": [a]}} for v, a in outs]}
+        self.assertTrue(fb.payout_matches(Decimal(333), [tx(("333.0", "a"), ("9", "b"))]))
+        self.assertTrue(fb.payout_matches(Decimal(5), [tx(("2", "a"), ("9", "b")), tx(("3", "a"))]))
+        self.assertFalse(fb.payout_matches(Decimal(11), [tx(("2", "a"), ("9", "b"))]))
+
+    def test_corrections(self):
+        led = fb.corrected(sample(), {"explorer-x": {"note": "typo <i>", "title": "Fixed"}})
+        self.assertEqual(led["proposals"][0]["title"], "Fixed")
+        with tempfile.TemporaryDirectory() as d:
+            render.build(led, d)
+            self.assertIn("Fixed: typo &lt;i&gt;", (Path(d) / "method.html").read_text())
+        for bad in ({"nope": {"note": "x"}}, {"explorer-x": {"title": "no reason"}}):
+            with self.assertRaises(ValueError):
+                fb.corrected(sample(), bad)
 
 
 class Site(unittest.TestCase):

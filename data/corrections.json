@@ -1,0 +1,21 @@
+{
+ "lelantus-spark-code-audit-proposal-by-hashcloak-mikerahq": {
+  "note": "The approval in post 7 of the thread is a sentence that names six members in favor, not a tally, so it was entered by hand.",
+  "votes": {
+   "yes": [
+    "fiendish",
+    "nrsimha",
+    "rasikhmorani",
+    "rehrar",
+    "ryanapefiro",
+    "sproxet"
+   ],
+   "no": [],
+   "waiting": [],
+   "abstained": [],
+   "result": "passed",
+   "date": "2022-09-16",
+   "post": 7
+  }
+ }
+}

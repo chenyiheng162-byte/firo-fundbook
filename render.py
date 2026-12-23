@@ -82,7 +82,11 @@ def vote_text(p):
     v = p["votes"]
     if not v:
         return "no tally found"
+    if not (v["yes"] or v["no"]):
+        return f"{v['result']}, names not listed in a readable form"
     s = f"{len(v['yes'])} yes, {len(v['no'])} no"
+    if v.get("abstained"):
+        s += f", {len(v['abstained'])} abstained"
     if v["waiting"]:
         s += f", {len(v['waiting'])} not yet voted"
     reopened = fb.overruled(p)
@@ -103,6 +107,9 @@ def build(ledger, site):
     decide = [p for p in ledger["proposals"] if p["status"] in ("idea", "Funding Required")]
     decide.sort(key=lambda p: p["created"], reverse=True)
 
+    open_ = fb.commitments(ledger)
+    to_raise, held = (sum((c[k] for c in open_), Decimal(0)) for k in ("to_raise", "held"))
+
     # Overview
     def thread(p):
         return f'<a href="{fb.FORUM}/t/{p["topic"]}">thread</a>' if p["topic"] else ""
@@ -113,7 +120,15 @@ def build(ledger, site):
             f'<div><b>{firo(yearly)} FIRO</b>block income per year at {fund["per_block"]} per block</div>'
             f'<div><b>{firo(s["paid"])} FIRO</b>paid out through FCS in {s["payments"]} payments</div>'
             f'<div><b>{len(funded)}</b>proposals paid at least once</div></div>'
-            f'<h2>Paid out by year</h2>{bars(sorted(s["by_year"].items()))}'
+            f'<h2>Promised or waiting</h2><p>The committee has passed proposals that still need <b>{firo(to_raise)} FIRO</b>. '
+            f'Another <b>{firo(held)} FIRO</b>, donations included, has reached a proposal and has not been paid '
+            f'out yet. It is held outside the fund address.</p>'
+            + table(["Posted", "Proposal", ">Still to fund", ">Not paid out yet", ">Received", ">Paid out"], [
+                f'<tr><td class="d">{c["created"]}</td><td><a href="{fcs_url(c["slug"])}">{esc(c["title"])}</a>'
+                f'<br><small>{esc(c["author"])}, status: {esc(c["status"])}</small></td>'
+                + "".join(f'<td class="n">{firo(c[k]) if c[k] >= 1 else "0"}</td>' for k in ("to_raise", "held", "received", "paid"))
+                + '</tr>' for c in open_])
+            + f'<h2>Paid out by year</h2>{bars(sorted(s["by_year"].items()))}'
             f'<p><small>FIRO, by payment date.</small></p>'
             f'<h2>Paid out by category</h2>{bars(sorted(s["by_category"].items(), key=lambda kv: -kv[1]))}'
             f'<h2>Latest payments</h2>'
@@ -159,6 +174,11 @@ def build(ledger, site):
     # Method
     src = bars(sorted(((fb.SOURCE_LABELS[k], v) for k, v in s["by_source"].items()), key=lambda kv: -kv[1]))
     problems = fb.check(ledger)
+    fixes = ledger.get("corrections") or {}
+    titles = {p["slug"]: p["title"] for p in ledger["proposals"]}
+    fixed = ("<ul>" + "".join(f"<li>{esc(titles[k])}: {esc(v['note'])}</li>" for k, v in fixes.items()) + "</ul>"
+             if fixes else "<p>None.</p>")
+    tallied = sum(1 for p in ledger["proposals"] if p["votes"])
     notes = ("<ul>" + "".join(f"<li>{esc(x)}</li>" for x in problems) + "</ul>") if problems else "<p>None.</p>"
     body = (f'<h2>Where the figures come from</h2><p>The fund address <a href="{fb.EXPLORER}/address/{fund["address"]}"><code>'
             f'{fund["address"]}</code></a> and its 10% share are set in the Firo consensus code. It has been paid '
@@ -169,6 +189,9 @@ def build(ledger, site):
             f'<h2>What this ledger cannot show</h2><p>It covers payments made through FCS. The fund can also move coins '
             f'without FCS, for example into Spark, into liquidity or for exchange costs, and those are not listed here. '
             f'So block income minus FCS payments is not the amount the fund should still hold.</p>'
+            f'<p>“Promised or waiting” counts a proposal as waiting for money only when its thread has a passed tally. Donation '
+            f'drives such as Open FIRO Donation have no amount owed to them. “Not paid out yet” is what a proposal page '
+            f'shows as received minus what it shows as sent.</p>'
             f'<p>FCS also carries donations from the community, such as the Campfire and Venezuela relief campaigns. '
             f'“Paid out through FCS” includes them. {firo(s["to_fund"])} FIRO went the other way, from FCS to the fund: Spark Name fees and money '
             f'returned from finished proposals. It is not counted as paid out.</p>'
@@ -176,9 +199,11 @@ def build(ledger, site):
             f'Community Fund, but the chain does not prove it, so the ledger says private.</p>'
             f'<p>The explorer\'s “total received” for the address counts change and consolidation each time coins return to it. '
             f'This ledger uses the consensus rate instead. Spark Name fees also reach the fund and are not in the block income figure.</p>'
-            f'<p>Committee tallies are read from the last tally posted in the forum thread. Votes given only in chat after that '
+            f'<p>Committee tallies are read from the last tally posted in the forum thread. The ledger has one for {tallied} of '
+            f'{len(ledger["proposals"])} proposals. Where a post gives a number that disagrees with the names in it, only the result is kept. Votes given only in chat after that '
             f'are missing. Proposals that ask for 5 FIRO or less and were never approved are treated as form tests and left out.</p>'
             f'<h2>Entries that need a second look</h2>{notes}'
+            f'<h2>Corrections made by hand</h2>{fixed}'
             f'<h2>Reuse</h2><p><a href="ledger.json">ledger.json</a> and <a href="payments.csv">payments.csv</a> hold '
             f'everything on these pages. The site has no JavaScript, cookies or third-party files.</p>')
     (site / "method.html").write_text(page("method.html", "Method and limits", body, ledger))
