@@ -115,7 +115,7 @@ def build(ledger, site):
         return f'<a href="{fb.FORUM}/t/{p["topic"]}">thread</a>' if p["topic"] else ""
 
     body = (f'<p>One tenth of every Firo block goes to the Community Fund. This page shows what the fund holds and '
-            f'what was paid through the Firo Crowdfunding System (FCS), with a transaction for each payment.</p>'
+            f'what was paid through the Firo Crowdfunding System (FCS), with links to the transactions.</p>'
             f'<div class="figs"><div><b>{firo(fund["balance"])} FIRO</b>in the fund address at block {num(fund["tip"])}</div>'
             f'<div><b>{firo(yearly)} FIRO</b>block income per year at {fund["per_block"]} per block</div>'
             f'<div><b>{firo(s["paid"])} FIRO</b>paid out through FCS in {s["payments"]} payments</div>'
