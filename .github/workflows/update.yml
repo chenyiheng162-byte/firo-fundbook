@@ -3,8 +3,11 @@ on:
   schedule:
     - cron: "17 5 * * *"
   workflow_dispatch:
-  push:
-    branches: [main]
+    inputs:
+      refresh:
+        description: Read the public sources again before building
+        type: boolean
+        default: true
 concurrency: ledger
 permissions:
   contents: write
@@ -24,11 +27,11 @@ jobs:
           python-version: "3.12"
       - run: python3 -m unittest discover -s tests
       - name: Read public sources
-        if: github.event_name != 'push'
+        if: github.event_name == 'schedule' || inputs.refresh
         run: python3 -u fundbook.py collect
       - run: python3 fundbook.py build
       - name: Keep the new ledger
-        if: github.event_name != 'push'
+        if: github.event_name == 'schedule' || inputs.refresh
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
