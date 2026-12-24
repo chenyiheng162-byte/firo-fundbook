@@ -1,17 +1,22 @@
 {
  "fund": {
   "address": "aFA2TbqG9cnhhzX5Yny2pBJRK5EaEqLCH7",
-  "balance": "16496.5",
+  "balance": "16577.5",
   "per_block": "0.625",
   "start_block": 486221,
-  "tip": 1434792
+  "tip": 1434912
  },
- "generated": "2026-12-23 23:27 UTC",
+ "generated": "2026-12-24 03:54 UTC",
  "history": [
   {
    "balance": "16496.5",
    "date": "2026-12-23",
    "height": 1434792
+  },
+  {
+   "balance": "16577.5",
+   "date": "2026-12-24",
+   "height": 1434912
   }
  ],
  "proposals": [
@@ -67,7 +72,17 @@
    "target": "11000.0",
    "title": "Core Team Assistance Request December 2026",
    "topic": "4598",
-   "txs": [],
+   "txs": [
+    {
+     "amount": "1661.13373115",
+     "date": null,
+     "dir": "in",
+     "height": 1434849,
+     "txids": [
+      "8b07728f3ec904450889979d8e07bcb25f1f6ff2a18b34726f59394033ca725e"
+     ]
+    }
+   ],
    "updated": "2026-12-23 07:42:00.686010",
    "votes": {
     "abstained": [],
@@ -12656,6 +12671,16 @@
    ],
    "source": "other",
    "time": 1664771750,
+   "to_fund": false
+  },
+  "8b07728f3ec904450889979d8e07bcb25f1f6ff2a18b34726f59394033ca725e": {
+   "height": 1434849,
+   "out": "1661.13370000",
+   "payers": [
+    ""
+   ],
+   "source": "private",
+   "time": 1798075212,
    "to_fund": false
   },
   "8b9f1525990fd28a408ed813a6dca9f6f9446c80848b67012da415e3bd8efe45": {
