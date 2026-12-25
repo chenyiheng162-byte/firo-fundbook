@@ -1,12 +1,12 @@
 {
  "fund": {
   "address": "aFA2TbqG9cnhhzX5Yny2pBJRK5EaEqLCH7",
-  "balance": "16577.5",
+  "balance": "17033.5",
   "per_block": "0.625",
   "start_block": 486221,
-  "tip": 1434912
+  "tip": 1435641
  },
- "generated": "2026-12-24 03:54 UTC",
+ "generated": "2026-12-25 11:31 UTC",
  "history": [
   {
    "balance": "16496.5",
@@ -17,6 +17,11 @@
    "balance": "16577.5",
    "date": "2026-12-24",
    "height": 1434912
+  },
+  {
+   "balance": "17033.5",
+   "date": "2026-12-25",
+   "height": 1435641
   }
  ],
  "proposals": [
